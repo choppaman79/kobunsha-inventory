@@ -1097,12 +1097,12 @@
     #festivalMainTableWrap .work-table col:nth-child(7) {width:95px;}
     #festivalMainTableWrap .work-table col:nth-child(8) {width:144px;}
     #festivalMainTableWrap .work-table col:nth-child(9) {width:135px;}
-    #festivalMainTableWrap .work-table col:nth-child(10) {width:85px;}
+    
+    #festivalMainTableWrap .work-table col:nth-child(10) {width:115px;}
     #festivalMainTableWrap .work-table col:nth-child(11) {width:115px;}
-    #festivalMainTableWrap .work-table col:nth-child(12) {width:115px;}
-    #festivalMainTableWrap .work-table col:nth-child(13) {width:85px;}
-    #festivalMainTableWrap .work-table col:nth-child(14) {width:100px;}
-    #festivalMainTableWrap .work-table col:nth-child(15) {width:120px;}
+    #festivalMainTableWrap .work-table col:nth-child(12) {width:85px;}
+    #festivalMainTableWrap .work-table col:nth-child(13) {width:100px;}
+    #festivalMainTableWrap .work-table col:nth-child(14) {width:120px;}
   }
   @media screen and (max-width:700px) {
     #festivalMainTableWrap .work-table th:nth-child(2) {left:auto;}
@@ -1260,6 +1260,27 @@
   #slipDetailEditBtn[hidden],#slipEditNotice[hidden] {display:none;}
   @media screen and (max-width:600px){.slip-formal-header {grid-template-columns:1fr;}.slip-formal-header-qr,.slip-formal-companybox {justify-self:start;}}
   @media(max-width:600px){.slip-edit-item-fields {grid-template-columns:1fr 1fr;}.slip-edit-item-fields label:last-child {grid-column:1/-1;}}
+
+  /* 2026-12-10: 在庫の変更情報と、開いてすぐ使える操作。 */
+  .inventory-grid .inventory-change {min-width:180px;width:190px;white-space:normal;}
+  .inventory-stock-change {display:grid;gap:4px;font-size:12px;line-height:1.5;color:#34465b;}
+  #slipDetailPrintArea .slip-quick-actions {position:sticky;top:-24px;z-index:10;display:flex;flex-wrap:wrap;gap:8px;background:#fff;padding:14px 0;margin:0 0 16px;border-bottom:2px solid #cbd6e5;}
+  #slipDetailPrintArea .slip-quick-actions button {flex:1 1 145px;margin:0;min-width:0;padding:10px;font-size:14px;white-space:normal;}
+  #slipDetailPrintArea .slip-quick-actions #slipDetailCompleteBtn {flex:1 1 100%;}
+  #slipDetailPrintArea .slip-quick-actions #shippingSlipPolicy {flex-basis:100%;font-size:12px;line-height:1.5;margin:0;}
+  #slipDetailPrintArea .slip-quick-actions #slipInspectionCompleteNotice {flex-basis:100%;background:#e2f3e7;color:#195833;border:1px solid #86b898;padding:10px;margin:0;font-weight:700;}
+  #slipDetailPrintArea .slip-quick-actions [hidden] {display:none!important;}
+  .ds-ship-queue {padding:14px;margin:16px 0;background:#edf5ef;border:1px solid #b8cfbe;border-radius:8px;}
+  .ds-ship-card {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;margin:8px 0;background:#fff;border:1px solid #d8e1d9;border-radius:6px;}
+  .ds-ship-card>div {min-width:0;overflow-wrap:anywhere;}
+  .ds-ship-card strong,.ds-ship-card span {display:block;}
+  .ds-ship-card span,.ds-ship-card details {font-size:13px;line-height:1.6;}
+  .ds-ship-card button {flex:0 0 auto;width:auto;padding:12px;font-size:14px;white-space:normal;}
+  @media screen and (max-width:600px){
+    .ds-ship-card {align-items:stretch;flex-direction:column;}
+    #slipDetailPrintArea .slip-quick-actions {top:-16px;}
+  }
+
 </style>
 </head>
 <body>
@@ -1551,7 +1572,7 @@
       <h2>月始祭準備・頒布集計</h2><p>品目ごとに「今回準備数」を追加登録できます。10個を登録後、次に20個を登録すると累計30個になり、追加した20個だけ在庫から減ります。予定数の保存では在庫は動きません。終了後は良品戻りだけを精算して在庫へ戻します。</p>
       <div class="toolbar"><label>対象月 <input type="month" id="festivalMonth"></label><div class="spacer"></div>
         <button class="btn-secondary-inline" id="festivalLoadBtn">この月を開く</button><button class="btn-secondary-inline" id="festivalPrintBtn">印刷</button></div>
-      <details class="pilot-panel"><summary>月始祭Excelを取り込む（全商品・S1出）</summary><p>「頒布詳細」のA列コードとC列「S1出」を照合します。追加・直送・戻り・売上数は取り込みません。対象月を選んでください。</p><label for="festivalExcelFile">み祭り頒布集計表</label><input id="festivalExcelFile" type="file" accept=".xlsx,.xlsm"><button type="button" class="btn-secondary-inline" id="festivalExcelPreviewBtn">取込内容を確認</button><pre id="festivalExcelPreview" style="white-space:pre-wrap;max-height:400px;overflow:auto;" role="status" aria-live="polite"></pre><button type="button" class="btn-primary" id="festivalExcelApplyBtn" disabled>確認した内容を準備案へ保存</button></details>
+      <details class="pilot-panel"><summary>月始祭Excelを取り込む（全商品・S1出）</summary><p>「頒布詳細」のA列コードとC列「S1出」を照合します。追加・戻り・売上数は取り込みません。対象月を選んでください。</p><label for="festivalExcelFile">み祭り頒布集計表</label><input id="festivalExcelFile" type="file" accept=".xlsx,.xlsm"><button type="button" class="btn-secondary-inline" id="festivalExcelPreviewBtn">取込内容を確認</button><pre id="festivalExcelPreview" style="white-space:pre-wrap;max-height:400px;overflow:auto;" role="status" aria-live="polite"></pre><button type="button" class="btn-primary" id="festivalExcelApplyBtn" disabled>確認した内容を準備案へ保存</button></details>
       <button type="button" class="btn-secondary-inline" id="festivalCopyPlanBtn" style="display:none;">予定数を実際準備完了数へコピー（在庫未反映）</button>
       <details id="festivalLegacyRecord" hidden></details>
       <div id="festivalStatus" class="work-status"></div>
@@ -1564,13 +1585,13 @@
         <span id="festivalFilterCount" class="filter-count"></span>
       </div>
       <p class="festival-layout-hint">右側の項目は表を横にスクロールして確認できます。広い画面では商品コードと商品名、狭い画面では商品コードを左側に固定します。</p>
-      <div class="work-scroll" id="festivalMainTableWrap" tabindex="0" aria-label="月始祭の準備一覧"><table class="work-table"><colgroup><col><col><col><col><col><col><col><col><col><col><col><col><col><col><col></colgroup><thead><tr><th>コード</th><th>商品名</th><th>現在庫</th><th>入荷予定<br>未入荷数／予定日</th><th>準備（S1出）<br>予定数</th><th>累計完了数<br>（在庫反映済み）</th><th>残り数<br>（予定に対して）</th><th>今回準備数<br>・品目別操作</th><th>準備状態</th><th>直送<br>（在庫外）</th><th>月始祭戻り<br>（再販売可能）</th><th>月始祭戻り<br>NG品</th><th>売上数</th><th>単価</th><th>売上金額</th></tr></thead><tbody id="festivalRows"></tbody></table></div>
+      <div class="work-scroll" id="festivalMainTableWrap" tabindex="0" aria-label="月始祭の準備一覧"><table class="work-table"><colgroup><col><col><col><col><col><col><col><col><col><col><col><col><col><col></colgroup><thead><tr><th>コード</th><th>商品名</th><th>現在庫</th><th>入荷予定<br>未入荷数／予定日</th><th>準備（S1出）<br>予定数</th><th>累計完了数<br>（在庫反映済み）</th><th>残り数<br>（予定に対して）</th><th>今回準備数<br>・品目別操作</th><th>準備状態</th><th>月始祭戻り<br>（再販売可能）</th><th>月始祭戻り<br>NG品</th><th>売上数</th><th>単価</th><th>売上金額</th></tr></thead><tbody id="festivalRows"></tbody></table></div>
       <div id="festivalPreparedPanel"><h3>在庫反映済み準備分の一覧表</h3><p id="festivalPreparedCount">在庫へ反映済みの累計完了数がある商品を表示します。上のジャンル・検索条件が反映されます。</p><button type="button" class="btn-secondary-inline" id="festivalPreparedPrintBtn">実際準備完了分を印刷</button><div class="work-scroll"><table class="work-table"><thead><tr><th>コード</th><th>商品名</th><th>分類</th><th>在庫反映済み累計</th><th>単位</th><th>状態</th></tr></thead><tbody id="festivalPreparedRows"></tbody></table></div></div>
       <div class="work-actions"><button class="btn-secondary-inline" id="festivalSaveBtn">入力を保存</button><button class="btn-primary" id="festivalCommitBtn" style="display:none;">実際準備完了を確定・在庫から減算</button><button class="btn-secondary-inline" id="festivalReturnBtn" style="display:none;">準備完了を取消・在庫へ戻す</button><button class="btn-primary" id="festivalSettleBtn">月始祭を精算・良品戻りを在庫へ加算</button></div>
     </section>
 
     <section id="tabDisaster" class="work-panel" style="display:none;">
-      <h2>防災斡旋・発注／入荷</h2><p>カテゴリー「防災用品」の商品と通常在庫を共用します。発注は入荷予定、入荷確定で在庫加算、出荷確定で在庫減算します。</p>
+      <h2>防災斡旋・発注／入荷</h2><section id="dsShipQueue" class="ds-ship-queue no-print"><h3>出荷待ち・在庫反映</h3><p id="dsShipQueueCount" role="status"></p><div id="dsShipQueueRows"></div></section><p>カテゴリー「防災用品」の商品と通常在庫を共用します。発注は入荷予定、入荷確定で在庫加算、出荷確定で在庫減算します。</p>
       <div class="toolbar"><label>入力・一覧<select id="dsMode"><option value="sale">注文入力・発送</option><option value="purchase">仕入先への発注・入荷</option></select></label><button type="button" class="btn-secondary-inline" id="dsNew">新しい入力</button><button type="button" class="btn-secondary-inline" id="dsFestival">月始祭準備（全商品・Excel取込）</button></div>
       <p id="dsStatus" role="status" aria-live="polite"></p>
       <fieldset id="dsEntry"><legend>注文・発注をまとめて入力</legend>
@@ -1585,7 +1606,7 @@
         <p>通常の出荷入力と同じように、明細行へ商品コードを直接入力してください。商品名・現在庫・箱の入数・単価を在庫一覧から自動表示します。同じコードの色違いは候補から選択してください。</p>
         <button type="button" class="btn-secondary-inline" id="dsInlineAdd">明細を追加</button>
         <div class="toolbar ds-bulk-toolbar"><input type="search" id="dsBulkSearch" placeholder="明細をコード・商品名・JANで絞り込み" aria-label="入力明細の絞り込み"><label class="ds-bulk-only"><input type="checkbox" id="dsBulkOnly"> 数量入力済みだけ表示</label><span id="dsBulkCount" role="status"></span><button type="button" class="btn-secondary-inline" id="dsBulkClearAll">明細をクリア</button></div>
-        <p>コードでEnter → 箱数 → Enter → ばら数 → Enterで次の明細へ進みます。箱を使わない場合は、ばら数へ数量を入力してください。単価・入数は今回の明細用に修正できます。右側の項目は横スクロールで確認できます。</p>
+        <p>コードでEnter → 箱数 → Enter → ばら数 → Enterで次の明細へ進みます。箱を使わない場合は、ばら数へ数量を入力してください。販売箱単価は、ばら単価・入数を変更すると自動計算します。箱単価の手修正も可能です。単価・入数は今回の明細用に修正できます。右側の項目は横スクロールで確認できます。</p>
         <div class="work-scroll ds-table-wrap" id="dsBulkWrap" tabindex="0" aria-label="防災用品の一括入力表（横スクロール可能）"><table class="work-table ds-bulk-table"><colgroup><col><col><col><col><col><col><col><col><col><col><col></colgroup><thead><tr><th scope="col">商品コード</th><th scope="col">商品名（コードから自動表示）</th><th scope="col">現在庫</th><th scope="col">1箱の<br>入数</th><th scope="col">箱数</th><th scope="col">ばら数</th><th scope="col" id="dsBulkUnitTitle">販売ばら単価（円）</th><th scope="col" id="dsBulkBoxTitle">販売箱単価（円）</th><th scope="col">合計数量</th><th scope="col">金額</th><th scope="col">入力の操作</th></tr></thead><tbody id="dsBulkRows"></tbody></table></div>
         <p id="dsBulkSummary" class="ds-bulk-summary" role="status" aria-live="polite"></p>
         <button type="button" class="btn-secondary-inline" id="dsBulkApply">入力した商品をまとめて明細へ反映</button>
@@ -1889,6 +1910,15 @@
 <!-- ===================== 伝票詳細・検品モーダル (Phase2) ===================== -->
 <div class="modal-overlay" id="slipDetailOverlay">
   <div class="modal" id="slipDetailPrintArea" style="max-width:680px;">
+    <div class="modal-actions slip-quick-actions no-print">
+      <button class="btn-secondary" id="slipDetailPrintCheckBtn">🔍 検品表</button>
+      <button class="btn-secondary" id="slipDetailPrintDeliveryBtn">📦 納品書</button>
+      <p id="shippingSlipPolicy" role="status" hidden></p>
+      <p id="slipInspectionCompleteNotice" role="status" hidden></p>
+      <button class="btn-primary" id="slipDetailCompleteBtn">検品完了として記録する</button>
+      <button type="button" class="btn-secondary" id="slipDetailEditBtn" hidden>伝票を編集</button>
+      <button class="btn-secondary" id="slipDetailCloseBtn">閉じる</button>
+    </div>
     <div class="no-print">
       <div class="slip-formal-header">
         <h2 id="slipDetailTitle" style="margin:0;">伝票</h2>
@@ -1973,14 +2003,7 @@
 
     <div id="slipPrintSheet" class="print-sheet"></div>
 
-    <div class="modal-actions no-print" style="flex-wrap:wrap;">
-      <button type="button" class="btn-secondary" id="slipDetailEditBtn" hidden>伝票を編集</button>
-      <button class="btn-secondary" id="slipDetailCloseBtn">閉じる</button>
-      <button class="btn-secondary" id="slipDetailPrintCheckBtn">🔍 検品表</button>
-      <button class="btn-secondary" id="slipDetailPrintDeliveryBtn">📦 納品書</button>
-      <p id="shippingSlipPolicy" role="status" style="flex-basis:100%;" hidden></p>
-      <button class="btn-primary" id="slipDetailCompleteBtn">検品完了として記録する</button>
-    </div>
+
   </div>
 </div>
 
@@ -2113,7 +2136,7 @@
 <script>
   // 脚本ファイルの取得失敗と、取得後の初期化エラーを区別する。
   (() => {
-    const expected = "2026-11-20-jan-text-inset-v62";
+    const expected = "2026-12-10-operations-v63";
     const appScript = document.createElement("script");
     const report = message => {
       const notice = document.getElementById("loginError");
