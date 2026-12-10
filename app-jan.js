@@ -1,3 +1,4 @@
+
 // ===================== 設定 =====================
 const MEMBERS = ["仙波","山崎","田中","落合","川野","迫","佐藤","二神","森重","小鷹","山根","熊澤"];
 const CATEGORIES = ["神具","仏具","神向き用品","チェーン","防災用品","清掃用品","その他"];
@@ -407,6 +408,7 @@ function renderProductList() {
       <th scope="col" class="inventory-code">商品コード</th>
       <th scope="col" class="inventory-name">商品名</th>
       <th scope="col" class="inventory-stock">現在庫数</th>
+      <th scope="col" class="inventory-change">最終在庫変更<br>日時・担当者・増減数</th>
       <th scope="col" class="inventory-incoming">入荷予定<br>未入荷数</th>
       <th scope="col" class="inventory-unit">単位</th>
       <th scope="col" class="inventory-price">単価</th>
@@ -436,6 +438,7 @@ function renderProductList() {
           </dl></details>
         </td>
         <td class="inventory-stock"><strong>${Number(p.currentStock ?? 0).toLocaleString("ja-JP")}</strong>${isLow ? '<span class="inventory-low-label">在庫僅少</span>' : ''}</td>
+        <td class="inventory-change">${inventoryChangeHtml(p)}</td>
         <td class="inventory-incoming"><strong>${incomingQtyText(p.id)}</strong><small>予定日：${escapeHtml(incomingDateText(p.id))}</small></td>
         <td class="inventory-unit">${escapeHtml(p.unit || "―")}</td>
         <td class="inventory-price">¥${Number(p.price || 0).toLocaleString("ja-JP")}</td>
@@ -532,7 +535,7 @@ function handleMoveSave() {
       const latestStock = Number(doc.data().currentStock || 0);
       const latestNewStock = type === "in" ? latestStock + qty : latestStock - qty;
       if (type === "out" && latestNewStock < Number(doc.data().reservedStock||0)) throw new Error("在庫不足");
-      tx.update(productRef, { currentStock: latestNewStock, ...inventoryStockAudit() });
+      tx.update(productRef, { currentStock: latestNewStock, ...inventoryStockAudit(latestStock,latestNewStock) });
       tx.set(movementRef, {
         productId: movingProductId,
         productName: product.name || "",
@@ -963,7 +966,7 @@ function handleExcelImport() {
         category: categoryLabel(r.category) || CATEGORIES[0],
         unit: r.unit || "個",
         price: r.price || 0,
-        currentStock: r.stock || 0, ...inventoryStockAudit(),
+        currentStock: r.stock || 0, ...inventoryStockAudit(0,r.stock||0),
         minStock: r.minStock ?? 3,
         note: r.note || "",
         createdAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -1319,7 +1322,9 @@ function openSlipDetailModal(id) {
   labelWrap.style.display = s.type === "in" ? "block" : "none";
   document.getElementById("slipPickLabelWrap").style.display = "flex";
 
+  document.getElementById("slipInspectionCompleteNotice").hidden=true;
   document.getElementById("slipDetailOverlay").classList.add("show");
+  document.getElementById("slipDetailPrintArea").scrollTop=0;
   document.getElementById("slipBluetoothModeBtn").disabled = isDone;
   document.getElementById("slipScanFocusBtn").disabled = isDone;
   setSlipScannerMode(!isDone);
@@ -2023,7 +2028,7 @@ async function completeInventoryRecord(ref, displayed, enteredItems, isOrder, st
       const master=new Map(products.map(p=>[p.id,p.product]));
       assertInspectionComplete(record,enteredItems,record.items.map(i=>shippingPaperBox(master.get(i.productId))));
     }
-    products.forEach(({ productRef, next }) => tx.update(productRef, { currentStock: next, ...inventoryStockAudit() }));
+    products.forEach(({ productRef, next, product }) => tx.update(productRef, { currentStock: next, ...inventoryStockAudit(product.currentStock??0,next,staff) }));
     items.forEach(item => tx.set(db.collection(MOVEMENTS_COLLECTION).doc(), {
       productId: item.productId,
       productName: item.productName,
@@ -2262,6 +2267,17 @@ function playSuccessBeep() {
   if (navigator.vibrate) navigator.vibrate(40);
 }
 
+function playInspectionComplete(){
+  playTone(784,140,"sine");
+  setTimeout(()=>playTone(988,140,"sine"),170);
+  setTimeout(()=>playTone(1319,320,"sine"),340);
+  if(navigator.vibrate)navigator.vibrate([80,60,80,60,200]);
+}
+function outgoingInspectionFinished(s){
+  const required=shippingRequiredMask(s);
+  if(!required.some(Boolean))return false;
+  try{const counts=inspectionCounts(s);return s.items.every((item,i)=>!required[i]||counts[i]===Number(item.plannedQty));}catch(e){return false;}
+}
 function playWarningAlert() {
   playTone(220, 180, "square");
   setTimeout(() => playTone(220, 180, "square"), 220);
@@ -2479,7 +2495,7 @@ function handleRegisterSubmit() {
   db.collection(COLLECTION).add({
     ...variant, code, supplier, lot, category, unit, disasterPackSize:packSize,
     price,
-    currentStock: stock, ...inventoryStockAudit(),
+    currentStock: stock, ...inventoryStockAudit(0,stock),
     minStock: minStock,
     note,
     createdAt: firebase.firestore.FieldValue.serverTimestamp()
@@ -2868,7 +2884,7 @@ async function applyStocktake() {
           if(!doc.exists||Number(doc.data().currentStock||0)!==i.bookQty-(i.legacyDeducted?i.stagedQty:0)||adjusted<Number(doc.data().reservedStock||0))throw Error(`在庫または準備分を確認してください：${i.name}`);
         });
         chunk.forEach((i,n)=>{const total=i.warehouseActual+i.stagedActual,diff=total-i.bookQty;if(!diff)return;
-          tx.update(docs[n].ref,{currentStock:total-(i.legacyDeducted?i.stagedQty:0),...inventoryStockAudit()});
+          tx.update(docs[n].ref,{currentStock:total-(i.legacyDeducted?i.stagedQty:0),...inventoryStockAudit(docs[n].data().currentStock??0,total-(i.legacyDeducted?i.stagedQty:0))});
           tx.set(db.collection(MOVEMENTS_COLLECTION).doc(),{productId:i.productId,productName:i.name,unit:i.unit,type:diff>0?"in":"out",qty:Math.abs(diff),note:`棚卸し ${key}：${i.note||"差異調整"}`,staff:currentStaffName,createdAt:stamp()});
         });
         tx.update(ref,{appliedCount:expected+chunk.length,updatedAt:stamp()});
@@ -2962,7 +2978,7 @@ async function commitFestivalMonthlyAction(month,action,input,expectedState) {
     });
     const revision=Number(prior?.revision||0)+1;if(!Number.isSafeInteger(revision))throw Error("記録の版を確認してください");
     deltas.forEach(({delta,next,release,reserved},n)=>{
-      if(delta||release)tx.update(docs[n].ref,{...(delta?{currentStock:next,...inventoryStockAudit()}:{}),...(release?{reservedStock:reserved-release}:{})});
+      if(delta||release)tx.update(docs[n].ref,{...(delta?{currentStock:next,...inventoryStockAudit(docs[n].data().currentStock??0,next)}:{}),...(release?{reservedStock:reserved-release}:{})});
       if(delta){const i=items[n];tx.set(db.collection(MOVEMENTS_COLLECTION).doc(`festival-${month}-${revision}-${n}`),{productId:i.productId,productName:i.name,unit:i.unit,type:delta>0?"in":"out",qty:Math.abs(delta),note:`月始祭 ${month} ${action==="prepare"?"実際準備完了（旧方式切替時は差分）":action==="cancel"?"準備完了取消":"再販売可能な良品戻り"}`,sourceFestival:month,festivalRevision:revision,staff:currentStaffName,createdAt:stamp()});}
     });
     const result={...(prior||{}),month,festivalVersion:2,stockMode:FESTIVAL_COMPLETED_MODE,revision,items,status:action==="prepare"?"prepared":action==="settle"?"settled":action==="cancel"?"draft":status,updatedBy:currentStaffName,updatedAt:stamp()};
@@ -3028,7 +3044,7 @@ async function commitFestivalAction(month,action,input,expectedState){
     products.forEach((p,n)=>{if(!p.exists)throw Error("商品が削除されています："+items[n].name);});
     const result=festivalBatchRecord(prior,month,items);
     if(action==="settle"){
-      items.forEach((i,n)=>{if(!i.returnedQty)return;const next=inventoryStockQuantity(products[n].data().currentStock??0)+i.returnedQty;if(!Number.isSafeInteger(next))throw Error("数量が大きすぎます");tx.update(products[n].ref,{currentStock:next,...inventoryStockAudit()});tx.set(db.collection(MOVEMENTS_COLLECTION).doc(`festival-${month}-${result.revision}-${n}`),{productId:i.productId,productName:i.name,unit:i.unit,type:"in",qty:i.returnedQty,note:`月始祭 ${month} 再販売可能な良品戻り`,sourceFestival:month,festivalRevision:result.revision,staff:currentStaffName,createdAt:stamp()});});
+      items.forEach((i,n)=>{if(!i.returnedQty)return;const next=inventoryStockQuantity(products[n].data().currentStock??0)+i.returnedQty;if(!Number.isSafeInteger(next))throw Error("数量が大きすぎます");tx.update(products[n].ref,{currentStock:next,...inventoryStockAudit(products[n].data().currentStock??0,next)});tx.set(db.collection(MOVEMENTS_COLLECTION).doc(`festival-${month}-${result.revision}-${n}`),{productId:i.productId,productName:i.name,unit:i.unit,type:"in",qty:i.returnedQty,note:`月始祭 ${month} 再販売可能な良品戻り`,sourceFestival:month,festivalRevision:result.revision,staff:currentStaffName,createdAt:stamp()});});
       result.status="settled";result.settledAt=stamp();result.settledBy=currentStaffName;
     }
     tx.set(ref,result);return result;
@@ -3054,7 +3070,7 @@ async function commitFestivalBatch(input){
     if(items.length>245)throw Error("1か月245商品までです");
     const stock=inventoryStockQuantity(product.data().currentStock??0),delta=action==="add"?-qty:qty,next=stock+delta;if(!Number.isSafeInteger(next))throw Error("数量が大きすぎます");
     const result=festivalBatchRecord(prior,month,items);result.lastBatchAt=stamp();result.lastBatchBy=currentStaffName;
-    tx.update(product.ref,{currentStock:next,...inventoryStockAudit()});
+    tx.update(product.ref,{currentStock:next,...inventoryStockAudit(stock,next)});
     tx.set(event,{kind:"festival-prepare-batch-v1",batchToken:token,batchRequestState:requestState,sourceFestival:month,productId,productName:target.name,code:target.code,unit:target.unit,type:delta>0?"in":"out",qty,note:`月始祭 ${month} 品目別準備${action==="add"?"完了追加":"完了取消"} ${qty}${target.unit}（累計 ${nextPosted}${target.unit}）`,completedBefore:posted,completedAfter:nextPosted,lineRevision:target.lineRevision,staff:currentStaffName,createdAt:stamp()});
     tx.set(ref,result);return result;
   });
@@ -3070,7 +3086,7 @@ function renderFestivalLegacy(record) {
 let festivalActionBusy=false;
 let festivalFormBaseline=new Map();
 const festivalBatchRequests=new Map();
-const festivalEditableFields=["qty","batchQty","directQty","returnedQty","ngQty","price"];
+const festivalEditableFields=["qty","batchQty","returnedQty","ngQty","price"];
 function festivalProgress(planned,posted){
   if(!posted)return {label:planned?"準備待ち":"予定未設定",tone:"none",remaining:planned};
   if(!planned)return {label:"準備済み（予定未設定）",tone:"over",remaining:0};
@@ -3123,7 +3139,7 @@ function renderFestival(){
   body.innerHTML=source.map(raw=>{
     const i=festivalViewItem(raw,record),p=allProducts.find(p=>p.id===i.productId),stock=Number(p?.currentStock||0),progress=festivalProgress(i.qty,i.postedQty),n=festivalNumbers(i);
     const field=(name,v,lock=false,readOnly=false)=>`<input class="${name}" type="number" min="0" step="1" value="${v}" data-lock="${settled||lock?"1":"0"}" ${settled||lock?"disabled":""} ${readOnly?"readonly":""}>`;
-    return `<tr data-id="${safe(i.productId)}" data-code="${safe(i.code)}" data-name="${safe(i.name)}" data-category="${safe(categoryLabel(p?.category||i.category)||"未分類")}" data-stock="${stock}"><td>${safe(i.code)}</td><td>${safe(i.name)}</td><td>${p?stock:"―"}</td><td class="festival-incoming" title="予定日：${safe(incomingDateText(i.productId))}">${safe(incomingQtyText(i.productId))}<br>${safe(incomingDateText(i.productId))}</td><td>${field("qty",i.qty,legacy)}</td><td>${oldSettled?"―":field("completedQty",legacy?0:i.postedQty,false,!legacy)}</td><td class="festival-remaining">${progress.remaining}</td><td>${field("batchQty",legacy?0:i.pendingQty,legacy)}<button type="button" class="btn-secondary-inline festival-line-add" data-product="${safe(i.productId)}" ${settled||legacy?"disabled":""}>この数量を準備完了</button><button type="button" class="btn-secondary-inline festival-line-undo" data-product="${safe(i.productId)}" ${settled||legacy||!i.postedQty?"disabled":""}>完了数を訂正（減らす）</button></td><td><span class="festival-line-state festival-progress-${progress.tone}">${safe(legacy?"旧方式・切替待ち":progress.label)}</span></td><td>${field("directQty",i.directQty)}</td><td>${oldSettled?"―":field("returnedQty",i.returnedQty)}</td><td>${oldSettled?"―":field("ngQty",i.ngQty)}</td><td class="soldQty">${oldSettled?festivalLegacyNumbers(raw):n.sold}</td><td>${field("price",i.price)}</td><td class="salesAmount">${((oldSettled?festivalLegacyNumbers(raw):n.sold)*i.price).toLocaleString()}</td></tr>`;
+    return `<tr data-id="${safe(i.productId)}" data-code="${safe(i.code)}" data-name="${safe(i.name)}" data-category="${safe(categoryLabel(p?.category||i.category)||"未分類")}" data-stock="${stock}"><td>${safe(i.code)}</td><td>${safe(i.name)}<input type="hidden" class="directQty" value="${i.directQty}"></td><td>${p?stock:"―"}</td><td class="festival-incoming" title="予定日：${safe(incomingDateText(i.productId))}">${safe(incomingQtyText(i.productId))}<br>${safe(incomingDateText(i.productId))}</td><td>${field("qty",i.qty,legacy)}</td><td>${oldSettled?"―":field("completedQty",legacy?0:i.postedQty,false,!legacy)}</td><td class="festival-remaining">${progress.remaining}</td><td>${field("batchQty",legacy?0:i.pendingQty,legacy)}<button type="button" class="btn-secondary-inline festival-line-add" data-product="${safe(i.productId)}" ${settled||legacy?"disabled":""}>この数量を準備完了</button><button type="button" class="btn-secondary-inline festival-line-undo" data-product="${safe(i.productId)}" ${settled||legacy||!i.postedQty?"disabled":""}>完了数を訂正（減らす）</button></td><td><span class="festival-line-state festival-progress-${progress.tone}">${safe(legacy?"旧方式・切替待ち":progress.label)}</span></td><td>${oldSettled?"―":field("returnedQty",i.returnedQty)}</td><td>${oldSettled?"―":field("ngQty",i.ngQty)}</td><td class="soldQty">${oldSettled?festivalLegacyNumbers(raw):n.sold}</td><td>${field("price",i.price)}</td><td class="salesAmount">${((oldSettled?festivalLegacyNumbers(raw):n.sold)*i.price).toLocaleString()}</td></tr>`;
   }).join("");
   labelTableCells(body);
   body.querySelectorAll("input").forEach(input=>input.oninput=()=>{updateFestivalRow(input.closest("tr"));renderFestivalPrepared();renderFestivalStockNotice();});
@@ -3398,7 +3414,7 @@ async function performInventoryReset(plan, progress) {
   }
   const products=plan[COLLECTION];
   for(let i=0;i<products.length;i+=350){
-    const batch=db.batch();products.slice(i,i+350).forEach(doc=>batch.update(doc.ref,{currentStock:0,...inventoryStockAudit(),reservedStock:0,openingStockImportId:firebase.firestore.FieldValue.delete(),openingStockImportedAt:firebase.firestore.FieldValue.delete()}));
+    const batch=db.batch();products.slice(i,i+350).forEach(doc=>batch.update(doc.ref,{currentStock:0,...inventoryStockAudit(doc.data().currentStock??0,0),reservedStock:0,openingStockImportId:firebase.firestore.FieldValue.delete(),openingStockImportedAt:firebase.firestore.FieldValue.delete()}));
     await batch.commit();processed+=Math.min(350,products.length-i);progress(processed);
   }
   // 同時更新などがあれば完了と扱わず、再実行可能な停止状態にする。
@@ -3595,7 +3611,7 @@ async function commitOpeningStock(plan, importId, staff) {
     });
     const timestamp=firebase.firestore.FieldValue.serverTimestamp();
     plan.forEach((row,i)=>{
-      tx.update(refs[i],{currentStock:row.qty,...inventoryStockAudit(),openingStockImportId:importId,openingStockImportedAt:timestamp});
+      tx.update(refs[i],{currentStock:row.qty,...inventoryStockAudit(0,row.qty,staff),openingStockImportId:importId,openingStockImportedAt:timestamp});
       if(row.qty>0)tx.set(movementRefs[i],{productId:row.id,productName:row.name,unit:row.unit,type:"in",qty:row.qty,note:"運用開始時の開始在庫（Excel一括入力）",staff,createdAt:timestamp,openingStockImportId:importId});
     });
   });
@@ -3899,6 +3915,8 @@ function syncInspectionCounts() {
   for(const id of ["slipBluetoothModeBtn","slipScanFocusBtn"]) {const e=document.getElementById(id);if(e)e.disabled=done||!hasJan;}
   const pick=document.getElementById("slipPickLabelWrap");if(pick)pick.style.display=hasJan?"flex":"none";
   const scanner=document.getElementById("slipVerifyScannerBox");if(scanner)scanner.hidden=!hasJan;
+  const finished=outgoingInspectionFinished(s),banner=document.getElementById("slipInspectionCompleteNotice");
+  if(banner){banner.hidden=!finished;banner.textContent=done?"出荷完了・在庫反映済み": "✅ 全数のJAN検品が完了しました。出荷確定で在庫に反映してください（まだ在庫は減りません）。";}
   if(!hasJan)setSlipScannerMode(false);
 }
 
@@ -4009,8 +4027,11 @@ async function verifyOutgoingInspection(text,slipId) {
   const unit=scan.role==="inspection"?scan:first;
   const saved=await consumeInspectionUnit(slipId,unit.code,scan.productId);
   const counts=inspectionCounts(saved),match=saved.inspectionUnits.find(u=>u.code===unit.code),item=saved.items[match.itemIndex];
-  playSuccessBeep();
-  if(openSlipId===slipId)setSlipScanStatus(`✅ ${item.productName}：${counts[match.itemIndex]}/${item.plannedQty}${item.unit||""} 検品済み。次の現品を読んでください`,false);
+  const finished=outgoingInspectionFinished(saved);
+  if(openSlipId===slipId){
+    if(finished)playInspectionComplete();else playSuccessBeep();
+    setSlipScanStatus(finished?"✅ 全数のJAN検品が完了しました。出荷確定・在庫に反映を押してください。":`✅ ${item.productName}：${counts[match.itemIndex]}/${item.plannedQty}${item.unit||""} 検品済み。次の現品を読んでください`,false);
+  }
 }
 function makeInspectionSvg(code) {
   const bits=ean13Bits(code),ns="http://www.w3.org/2000/svg";
@@ -4583,8 +4604,19 @@ function disasterQ(value,label){return inventoryQuantity(value,label);}
 function disasterQuantity(boxes,loose,pack){const b=disasterQ(boxes,'箱数'),n=disasterQ(loose,'ばら数量'),size=disasterQ(pack,'1箱の入数');if(size<1)throw Error('入数は1以上で入力してください');const total=b*size+n;if(!Number.isSafeInteger(total)||total<1)throw Error('数量は1以上の整数で入力してください');return {boxQty:b,looseQty:n,packSize:size,qty:total};}
 function disasterMoney(value,label){const n=Number(value);if(value===''||!Number.isFinite(n)||n<0||n>1e12)throw Error(label+'を0以上で入力してください');return n;}
 function disasterStatus(message,error=false){const node=$w('dsStatus');node.textContent=message;node.className=error?'invoice-action-error':'invoice-action-info';}
-function disasterSetBusy(busy){disasterBusy=busy;$w('dsMode').disabled=busy;$w('dsEntry').disabled=busy;$w('dsNew').disabled=busy;$w('dsLedger').querySelectorAll('button,input').forEach(e=>e.disabled=busy);}
+function disasterSetBusy(busy){disasterBusy=busy;$w('dsMode').disabled=busy;$w('dsEntry').disabled=busy;$w('dsNew').disabled=busy;$w('tabDisaster').querySelectorAll('.ds-ship, #dsLedger button, #dsLedger input').forEach(e=>e.disabled=busy);}
 function disasterNew(){disasterEditingId=null;disasterEditingState=null;disasterCart=[];disasterToken=disasterId();$w('dsBoxes').value='0';$w('dsLoose').value='1';$w('dsProduct').value='';$w('dsPack').value='1';$w('dsUnitPrice').value='0';$w('dsBoxPrice').value='0';$w('dsParty').value='';$w('dsReference').value='';$w('dsExpected').value='';$w('dsNote').value='';disasterModeUi();renderDisasterCart();dsBulkReset();disasterStatus('新しい入力を開始しました。');}
+function disasterSaleBoxPrice(unitPrice,pack) {
+  if(String(unitPrice??"").trim()===""||String(pack??"").trim()==="")return "";
+  const u=Number(unitPrice),p=Number(pack),amount=u*p;
+  if(!Number.isFinite(u)||u<0||!Number.isSafeInteger(p)||p<1||!Number.isFinite(amount)||amount>Number.MAX_SAFE_INTEGER)return "";
+  return String(Math.round((amount+Number.EPSILON)*100)/100);
+}
+function disasterAutoBoxPrice(){
+  if(disasterMode!=="sale")return;
+  $w('dsBoxPrice').value=disasterSaleBoxPrice($w('dsUnitPrice').value,$w('dsPack').value);
+  $w('dsBoxPrice').dataset.autoBox=$w('dsBoxPrice').value;
+}
 function disasterProductChanged(){const p=allProducts.find(p=>p.id===$w('dsProduct').value);const pack=Number(p?.disasterPackSize||1);$w('dsPack').value=String(pack);$w('dsPack').dataset.autoPack=String(pack);$w('dsUnitPrice').value=disasterMode==='purchase'?(p?.purchasePrice??''):String(p?.price||0);$w('dsBoxPrice').value=disasterMode==='purchase'?(p?.disasterPurchaseBoxPrice??''):String(p?.disasterBoxPrice??Number(p?.price||0)*pack);$w('dsBaseUnit').textContent=p?.unit||'個';$w('dsBoxPrice').dataset.autoBox=$w('dsBoxPrice').value;}
 function renderDisasterCart(){
   $w('dsCart').innerHTML=disasterCart.map((i,n)=>`<tr><td>${safe(i.code)}</td><td>${safe(i.productName)}</td><td>${i.boxQty}箱＋${i.looseQty}${safe(i.unit)}<br>1箱${i.packSize}${safe(i.unit)}</td><td>${i.qty}${safe(i.unit)}</td><td>¥${i.amount.toLocaleString()}</td><td><button type="button" class="btn-secondary-inline ds-qty" data-index="${n}">数量変更</button><button type="button" class="btn-secondary-inline ds-remove" data-index="${n}">削除</button></td></tr>`).join('');
@@ -4624,29 +4656,36 @@ async function shipDisasterOrder(id,expectedSignature){
   if(!inventoryWritesAllowed())throw Error('出荷できません');const ref=db.collection(DISASTER_MOVEMENTS).doc(id);
   await db.runTransaction(async tx=>{const operation=await requireNoActiveReset(tx);const doc=await tx.get(ref);if(!doc.exists||doc.data().kind!=='disaster-sale-v1'||doc.data().status!=='ordered')throw Error('既に出荷済み・取消済みです');const order=doc.data();if(disasterItemsSignature(order.items)!==expectedSignature)throw Error('注文内容が変わりました');const seen=new Set();order.items.forEach(i=>{if(seen.has(i.productId))throw Error('商品明細が重複しています');seen.add(i.productId);if(!disasterQ(i.qty,'出荷数'))throw Error('数量が不正です');});
     const docs=await Promise.all(order.items.map(i=>tx.get(db.collection(COLLECTION).doc(i.productId))));docs.forEach((d,n)=>{if(d.exists){requireShippingActive(d.data(),operation);if(shippingPaperBox(d.data()))throw Error("紙製御み霊箱は出荷伝票でJAN検品してください");}if(!d.exists||inventoryStockQuantity(d.data().currentStock||0,'現在庫')-disasterQ(d.data().reservedStock||0,'準備確保数')<order.items[n].qty)throw Error('出荷可能数が不足：'+order.items[n].productName);});
-    order.items.forEach((i,n)=>{tx.update(docs[n].ref,{currentStock:Number(docs[n].data().currentStock||0)-i.qty,...inventoryStockAudit()});tx.set(db.collection(MOVEMENTS_COLLECTION).doc('ds-out-'+id+'-'+n),{productId:i.productId,productName:i.productName,unit:i.unit,type:'out',qty:i.qty,note:'防災斡旋 '+order.channel+' '+order.party,sourceDisasterOrder:id,staff:currentStaffName,createdAt:stamp()});});tx.update(ref,{status:'shipped',shippedAt:stamp(),shippedBy:currentStaffName});
+    order.items.forEach((i,n)=>{tx.update(docs[n].ref,{currentStock:Number(docs[n].data().currentStock||0)-i.qty,...inventoryStockAudit(docs[n].data().currentStock??0,Number(docs[n].data().currentStock||0)-i.qty)});tx.set(db.collection(MOVEMENTS_COLLECTION).doc('ds-out-'+id+'-'+n),{productId:i.productId,productName:i.productName,unit:i.unit,type:'out',qty:i.qty,note:'防災斡旋 '+order.channel+' '+order.party,sourceDisasterOrder:id,staff:currentStaffName,createdAt:stamp()});});tx.update(ref,{status:'shipped',shippedAt:stamp(),shippedBy:currentStaffName});
   });
 }
 async function receiveDisasterOrder(id,index,qty,expectedReceived){
   if(!inventoryWritesAllowed())throw Error('入荷できません');qty=disasterQ(qty,'入荷数');if(qty<1)throw Error('1以上で入力してください');const ref=db.collection(DISASTER_MOVEMENTS).doc(id);
   await db.runTransaction(async tx=>{await requireNoActiveReset(tx);const doc=await tx.get(ref);if(!doc.exists||doc.data().kind!=='disaster-purchase-v1'||!['ordered','part_received'].includes(doc.data().status))throw Error('入荷済み・取消済みです');const order=doc.data(),items=order.items.map(i=>({...i})),item=items[index];if(!item||Number(item.receivedQty||0)!==expectedReceived)throw Error('入荷状況が変わりました。再確認してください');if(qty>item.qty-expectedReceived)throw Error('未入荷数を超えています');const productRef=db.collection(COLLECTION).doc(item.productId),product=await tx.get(productRef);if(!product.exists)throw Error('商品がありません');const stock=inventoryStockQuantity(product.data().currentStock||0,'現在庫')+qty;if(!Number.isSafeInteger(stock))throw Error('数量が大きすぎます');item.receivedQty=expectedReceived+qty;
-    tx.update(productRef,{currentStock:stock,...inventoryStockAudit()});tx.set(db.collection(MOVEMENTS_COLLECTION).doc('ds-in-'+id+'-'+index+'-'+item.receivedQty),{productId:item.productId,productName:item.productName,unit:item.unit,type:'in',qty,note:'防災用品入荷 '+order.party,sourceDisasterOrder:id,staff:currentStaffName,createdAt:stamp()});tx.update(ref,{items,status:items.every(i=>i.receivedQty===i.qty)?'received':'part_received',lastReceivedAt:stamp(),lastReceivedBy:currentStaffName});
+    tx.update(productRef,{currentStock:stock,...inventoryStockAudit(product.data().currentStock??0,stock)});tx.set(db.collection(MOVEMENTS_COLLECTION).doc('ds-in-'+id+'-'+index+'-'+item.receivedQty),{productId:item.productId,productName:item.productName,unit:item.unit,type:'in',qty,note:'防災用品入荷 '+order.party,sourceDisasterOrder:id,staff:currentStaffName,createdAt:stamp()});tx.update(ref,{items,status:items.every(i=>i.receivedQty===i.qty)?'received':'part_received',lastReceivedAt:stamp(),lastReceivedBy:currentStaffName});
   });
 }
 async function cancelDisasterOrder(id){if(!inventoryWritesAllowed())throw Error('取消できません');const ref=db.collection(DISASTER_MOVEMENTS).doc(id);await db.runTransaction(async tx=>{await requireNoActiveReset(tx);const d=await tx.get(ref);if(!d.exists||!['disaster-sale-v1','disaster-purchase-v1'].includes(d.data().kind)||!['ordered','part_received'].includes(d.data().status))throw Error('取消できない状態です');tx.update(ref,{status:'cancelled',cancelledAt:stamp(),cancelledBy:currentStaffName});});}
 async function disasterAction(action){if(disasterBusy)return;disasterSetBusy(true);try{await action();disasterStatus('反映しました。通常の在庫一覧にも反映されます。');}catch(e){disasterStatus(e.message||'処理できませんでした',true);}finally{disasterSetBusy(false);renderDisaster();}}
 function disasterStockSummary(products,records){return products.map(p=>{const sales=records.filter(r=>r.kind==='disaster-sale-v1'&&r.status==='ordered').flatMap(r=>r.items).filter(i=>i.productId===p.id).reduce((n,i)=>n+i.qty,0),incoming=records.filter(r=>r.kind==='disaster-purchase-v1'&&['ordered','part_received'].includes(r.status)).flatMap(r=>r.items).filter(i=>i.productId===p.id).reduce((n,i)=>n+i.qty-Number(i.receivedQty||0),0),stock=Number(p.currentStock||0),reserved=Number(p.reservedStock||0),available=Math.max(0,stock-reserved);return {...p,stock,reserved,available,sales,incoming,required:reserved+sales,balance:stock-reserved-sales,afterBalance:stock+incoming-reserved-sales,shortage:Math.max(0,reserved+sales-stock),afterIncoming:Math.max(0,reserved+sales-stock-incoming)};});}
+function renderDisasterShipQueue(records){
+  const box=$w('dsShipQueue'),rows=records.filter(r=>r.kind==='disaster-sale-v1'&&r.status==='ordered');
+  box.hidden=disasterMode!=='sale';
+  $w('dsShipQueueCount').textContent=`未出荷 ${rows.length}件（下の検索・区分条件を反映）`;
+  $w('dsShipQueueRows').innerHTML=rows.map(r=>`<article class="ds-ship-card"><div><strong>${safe(r.party)}</strong><span>${safe(r.channel)} ／ ${safe(r.reference||r.id)}</span><details><summary>${r.items.length}明細・¥${Number(r.amount||0).toLocaleString()} ／ 内容を確認</summary><ul>${r.items.map(i=>`<li>${safe(i.code)} ${safe(i.productName)}：${i.qty}${safe(i.unit||'個')}</li>`).join('')}</ul></details></div><button type="button" class="btn-primary ds-ship" data-id="${safe(r.id)}" ${disasterBusy?'disabled':''}>出荷確定・在庫反映</button></article>`).join('')||'<p>未出荷の注文はありません。</p>';
+}
 function renderDisaster(){
   if(!$w('dsProduct'))return;refreshDsBulk();const products=allProducts.filter(disasterEligible),selected=$w('dsProduct').value;$w('dsProduct').innerHTML='<option value="">商品を選択</option>'+products.map(p=>`<option value="${safe(p.id)}">${safe(p.code||'')} ${safe(p.name)}</option>`).join('');$w('dsProduct').value=selected;const selectedProduct=products.find(p=>p.id===selected),packInput=$w('dsPack');if(selectedProduct&&packInput.value===packInput.dataset.autoPack){packInput.value=String(selectedProduct.disasterPackSize||1);packInput.dataset.autoPack=packInput.value;const boxInput=$w('dsBoxPrice');if(boxInput.value===boxInput.dataset.autoBox){boxInput.value=disasterMode==='purchase'?(selectedProduct.disasterPurchaseBoxPrice??''):String(selectedProduct.disasterBoxPrice??Number(selectedProduct.price||0)*Number(packInput.value));boxInput.dataset.autoBox=boxInput.value;}}
   const term=$w('dsSearch').value.normalize('NFKC').trim().toLowerCase(),filter=$w('dsChannelFilter').value;
   const records=disasterRecords.filter(r=>r.kind===`disaster-${disasterMode}-v1`&&(!filter||disasterMode==='purchase'||r.channel===filter)&&(!term||[r.party,r.reference,r.note,...r.items.map(i=>i.productName+' '+i.code)].some(v=>String(v||'').normalize('NFKC').toLowerCase().includes(term))));
+  renderDisasterShipQueue(records);
   $w('dsLedger').innerHTML=records.map(r=>{const purchase=disasterMode==='purchase',open=['ordered','part_received'].includes(r.status),status=({ordered:purchase?'未入荷':'未出荷',part_received:'一部入荷',received:'入荷済み',shipped:'出荷済み',cancelled:'取消済み'})[r.status]||r.status;return `<tr><td>${safe(dateLabel(r.createdAt))}<br>${safe(r.reference||r.id)}</td><td>${safe(r.channel)}<br>${safe(r.party)}</td><td>${r.items.map((i,n)=>`${safe(i.code)} ${safe(i.productName)}<br>${i.boxQty}箱＋${i.looseQty}${safe(i.unit)}＝${i.qty}${safe(i.unit)}${purchase?`（入荷済${i.receivedQty||0}）`:''}${purchase&&open&&i.receivedQty<i.qty?`<div class="ds-receive-row"><input type="number" min="1" max="${i.qty-i.receivedQty}" step="1" value="${i.qty-i.receivedQty}" aria-label="${safe(i.productName)}の今回入荷数量" data-receive="${safe(r.id)}:${n}"><button type="button" class="btn-secondary-inline ds-receive" data-id="${safe(r.id)}" data-index="${n}">入荷確定</button></div>`:''}`).join('<hr>')}</td><td>¥${Number(r.amount||0).toLocaleString()}<br>${purchase?'予定日 '+safe(r.expectedDate||'未定'):''}</td><td>${safe(status)}<br>${safe(r.note||'')}</td><td>${disasterCanEdit(r)?`<button type="button" class="btn-secondary-inline ds-edit" data-id="${safe(r.id)}">変更</button>`:""}${!purchase&&open?`<button type="button" class="btn-primary ds-ship" data-id="${safe(r.id)}">出荷確定</button>`:''}${open?`<button type="button" class="btn-secondary-inline ds-cancel" data-id="${safe(r.id)}">${purchase?'未入荷分を取消':'注文取消'}</button>`:''}</td></tr>`;}).join('')||'<tr><td colspan="6">まだ登録されていません</td></tr>';
   $w('dsLedger').querySelectorAll('.ds-edit').forEach(b=>b.onclick=()=>editDisasterOrder(b.dataset.id));
-  $w('dsLedger').querySelectorAll('.ds-ship').forEach(b=>b.onclick=()=>{const r=disasterRecords.find(r=>r.id===b.dataset.id);if(confirm('出荷を確定し通常在庫から減算しますか？'))disasterAction(()=>shipDisasterOrder(r.id,disasterItemsSignature(r.items)));});
+  $w('tabDisaster').querySelectorAll('.ds-ship').forEach(b=>b.onclick=()=>{const r=disasterRecords.find(r=>r.id===b.dataset.id);if(confirm('出荷を確定し通常在庫から減算しますか？'))disasterAction(()=>shipDisasterOrder(r.id,disasterItemsSignature(r.items)));});
   $w('dsLedger').querySelectorAll('.ds-receive').forEach(b=>b.onclick=()=>{const r=disasterRecords.find(r=>r.id===b.dataset.id),index=Number(b.dataset.index),input=b.parentElement.querySelector('input'),qty=input.value,expected=Number(r.items[index].receivedQty||0);if(confirm('今回の入荷数量を通常在庫へ加算しますか？'))disasterAction(()=>receiveDisasterOrder(r.id,index,qty,expected));});
   $w('dsLedger').querySelectorAll('.ds-cancel').forEach(b=>b.onclick=()=>{if(confirm('未処理分を取り消しますか？ 入荷済みの現在庫は変わりません。'))disasterAction(()=>cancelDisasterOrder(b.dataset.id));});
   $w('dsStock').innerHTML=disasterStockSummary(products,disasterRecords).map(p=>`<tr><td>${safe(p.code)}</td><td>${safe(p.name)}</td><td>${p.stock}${safe(p.unit)}</td><td>${p.reserved}</td><td>${p.available}</td><td>${p.sales}</td><td>${p.required}</td><td>${p.incoming}</td><td>${p.balance>0?"+":""}${p.balance}</td><td>${p.shortage}</td><td>${p.afterBalance>0?"+":""}${p.afterBalance}</td></tr>`).join('')||'<tr><td colspan="11">在庫一覧でカテゴリー「防災用品」の商品を登録してください</td></tr>';
-  if(disasterBusy)$w('dsLedger').querySelectorAll('button,input').forEach(e=>e.disabled=true);
+  if(disasterBusy)$w('tabDisaster').querySelectorAll('.ds-ship, #dsLedger button, #dsLedger input').forEach(e=>e.disabled=true);
   $w('dsSummary').innerHTML=disasterChannels.map(c=>{const rows=disasterRecords.filter(r=>r.kind==='disaster-sale-v1'&&r.channel===c&&r.status!=='cancelled');return `<tr><td>${safe(c)}</td><td>${rows.length}</td><td>${rows.filter(r=>r.status==='ordered').length}</td><td>${rows.filter(r=>r.status==='shipped').length}</td><td>¥${rows.reduce((n,r)=>n+Number(r.amount||0),0).toLocaleString()}</td></tr>`;}).join('');
 }
 function subscribeDisaster(){
@@ -4657,6 +4696,7 @@ function subscribeDisaster(){
 function disasterCsv(){const rows=[['商品コード','商品名','現在庫','月始祭等確保数','利用可能数','未出荷注文数','必要数','入荷予定数','過不足','不足数','入荷予定反映後過不足'],...disasterStockSummary(allProducts.filter(disasterEligible),disasterRecords).map(p=>[p.code,p.name,p.stock,p.reserved,p.available,p.sales,p.required,p.incoming,p.balance,p.shortage,p.afterBalance])];const blob=new Blob(['\uFEFF'+rows.map(r=>r.map(v=>csvCell(typeof v==="string"&&/^[=+@\-\t\r]/.test(String(v??''))?"'"+String(v??''):String(v??''))).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='防災用品_在庫集計.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function initDisasterOps(){
   initDsBulkTools();
+  for(const id of ['dsUnitPrice','dsPack'])$w(id).addEventListener('input',disasterAutoBoxPrice);
   $w('dsProduct').onchange=disasterProductChanged;$w('dsAddLine').onclick=disasterAddLine;$w('dsPackSave').onclick=saveDisasterPack;$w('dsSave').onclick=saveDisasterOrder;$w('dsNew').onclick=disasterNew;$w('dsCsv').onclick=disasterCsv;$w('dsSearch').oninput=$w('dsChannelFilter').onchange=renderDisaster;
   $w('dsMode').onchange=()=>{if(disasterCart.length||disasterEditingId||dsBulkHasDrafts()){$w('dsMode').value=disasterMode;return disasterStatus('明細を保存するか「新しい入力」で消してから切り替えてください。',true);}disasterMode=$w('dsMode').value;$w('dsPartyLabel').textContent=disasterMode==='sale'?'注文者・出荷先':'仕入先';$w('dsSave').textContent=disasterMode==='sale'?'注文を登録':'発注を登録';$w('dsExpectedWrap').hidden=disasterMode!=='purchase';$w('dsChannelWrap').hidden=disasterMode==='purchase';disasterToken=disasterId();$w('dsUnitPriceLabel').textContent=disasterMode==='purchase'?'仕入ばら単価（円・手入力）':'販売ばら単価（円）';$w('dsBoxPriceLabel').textContent=disasterMode==='purchase'?'仕入箱単価（円・手入力）':'販売箱単価（円）';disasterProductChanged();dsBulkReset();renderDisaster();};
   $w('dsFestival').onclick=()=>{switchTab('festival');$w('festivalMonth').focus();};
@@ -4900,10 +4940,18 @@ function initShippingPolicy() {
   renderShippingPolicy();
 }
 
-window.KOBUNSHA_APP_VERSION = "2026-11-20-jan-text-inset-v62";
+window.KOBUNSHA_APP_VERSION = "2026-12-10-operations-v63";
 // 在庫一覧：色別の商品・並び替え・選択印刷。既存の商品ID/JAN/コードは変更しない。
-function inventoryStockAudit() {
-  return {stockUpdatedAt:firebase.firestore.FieldValue.serverTimestamp(),stockUpdatedBy:currentStaffName||""};
+function inventoryStockAudit(before, after, staff=currentStaffName) {
+  before=Number(before);after=Number(after);
+  if(!Number.isSafeInteger(before)||!Number.isSafeInteger(after))throw Error("在庫変更数を確認してください");
+  if(before===after)return {};
+  return {stockUpdatedAt:firebase.firestore.FieldValue.serverTimestamp(),stockUpdatedBy:staff||"",stockChangeBefore:before,stockChangeAfter:after,stockChangeDelta:after-before};
+}
+function inventoryChangeHtml(p) {
+  const recorded=inventoryStockTime(p)>0,delta=p.stockChangeDelta;
+  const amount=recorded&&Number.isSafeInteger(delta)?`${delta>0?"＋":delta<0?"−":"±"}${Math.abs(delta).toLocaleString("ja-JP")}${escapeHtml(p.unit||"個")}`:"増減数は未記録";
+  return `<div class="inventory-stock-change"><span>${escapeHtml(inventoryStockDate(p))}</span><span>${recorded?escapeHtml(p.stockUpdatedBy||"担当者未記録"):""} ${amount}</span></div>`;
 }
 function productVariantFields(p) {
   const color=String(p.color||"").trim(),full=String(p.name||"");
@@ -5032,9 +5080,9 @@ async function commitIncomingReceipt(source,id,quantities,expectedState,staff=cu
     const items=record.items.map((i,n)=>{const qty=inventoryQuantity(i.qty,"予定数"),before=inventoryQuantity(i.receivedQty??0,"累計入荷数");if(before>qty||entered[n]>qty-before)throw Error("未入荷数を超えています："+i.productName);return {...i,receivedQty:before+entered[n]};});
     const totals=new Map();for(let n=0;n<items.length;n++){if(!entered[n])continue;const i=items[n];if(typeof i.productId!=="string"||!i.productId||i.productId.includes("/"))throw Error("商品を確認してください");totals.set(i.productId,inventoryQuantity((totals.get(i.productId)||0)+entered[n],"合計入荷数"));}
     if(totals.size+items.filter((_,n)=>entered[n]).length+1>490)throw Error("明細が多すぎます。分けて登録してください");
-    const products=await Promise.all([...totals].map(async ([productId,qty])=>{const productRef=db.collection(COLLECTION).doc(productId),p=await tx.get(productRef);if(!p.exists)throw Error("商品が削除されています："+productId);const next=inventoryStockQuantity(p.data().currentStock??0,"現在庫")+qty;inventoryStockQuantity(next,"反映後在庫");return {productId,ref:productRef,next};}));
+    const products=await Promise.all([...totals].map(async ([productId,qty])=>{const productRef=db.collection(COLLECTION).doc(productId),p=await tx.get(productRef);if(!p.exists)throw Error("商品が削除されています："+productId);const next=inventoryStockQuantity(p.data().currentStock??0,"現在庫")+qty;inventoryStockQuantity(next,"反映後在庫");return {productId,ref:productRef,next,before:Number(p.data().currentStock??0)};}));
     const completed=items.every(i=>i.receivedQty===Number(i.qty));
-    for(const p of products)tx.update(p.ref,{currentStock:p.next,...inventoryStockAudit()});
+    for(const p of products)tx.update(p.ref,{currentStock:p.next,...inventoryStockAudit(p.before,p.next,staff)});
     items.forEach((i,n)=>{if(!entered[n])return;tx.set(db.collection(MOVEMENTS_COLLECTION).doc(`incoming-${source}-${id}-${n}-${i.receivedQty}`),{productId:i.productId,productCode:i.code||"",productName:i.productName||"",unit:i.unit||"個",type:"in",qty:entered[n],note:`${source==="disaster"?"防災発注":record.kind===INCOMING_WAIT_KIND?"入荷待ち":"発注"} ${record.orderNumber||record.reference||id}：今回 ${entered[n]}／累計 ${i.receivedQty}／未入荷 ${Number(i.qty)-i.receivedQty}`,incomingSource:source,incomingRecordId:id,incomingItemIndex:n,staff,createdAt:firebase.firestore.FieldValue.serverTimestamp()});});
     tx.update(ref,{items,status:completed?"received":"part_received",revision:Number(record.revision||0)+1,lastReceivedAt:firebase.firestore.FieldValue.serverTimestamp(),lastReceivedBy:staff,...(completed?{receivedAt:firebase.firestore.FieldValue.serverTimestamp(),receivedBy:staff}:{})});
     return {items,status:completed?"received":"part_received"};
@@ -5250,7 +5298,9 @@ function renderDsBulk(){
     fields.code.addEventListener('input',()=>{if(disasterBusy)return;r.code=fields.code.value;dsInlineResolve(r,row);});
     fields.code.addEventListener('keydown',event=>{if(event.key!=='Enter'||event.isComposing)return;event.preventDefault();if(dsInlineResolve(r,row))fields[fields.unitPrice.value===''?'unitPrice':'boxes'].focus();else if(!chooser.hidden)chooser.focus();});
     chooser.addEventListener('change',()=>{if(!disasterBusy)dsInlineResolve(r,row,chooser.value);});
-    for(const key of dsBulkFields){fields[key].addEventListener('input',()=>{if(disasterBusy||!r.id)return;const d={...dsBulkDrafts.get(r.id)};for(const f of dsBulkFields)d[f]=fields[f].value;dsBulkDrafts.set(r.id,d);dsBulkUpdateRow(row);dsBulkSummary();});fields[key].addEventListener('keydown',event=>{if(event.key!=='Enter'||event.isComposing)return;event.preventDefault();if(key==='boxes'){fields.loose.focus();return;}if(key==='loose'){try{dsInlineCheck();if(!dsBulkItem(dsBulkDrafts.get(r.id)))throw Error('箱数・ばら数を入力してください');dsInlineAdd();}catch(e){disasterStatus(e.message,true);}return;}fields.boxes.focus();});}
+    for(const key of dsBulkFields){fields[key].addEventListener('input',()=>{if(disasterBusy||!r.id)return;const d={...dsBulkDrafts.get(r.id)};for(const f of dsBulkFields)d[f]=fields[f].value;
+      if(disasterMode==='sale'&&(key==='unitPrice'||key==='pack')){d.boxPrice=disasterSaleBoxPrice(d.unitPrice,d.pack);fields.boxPrice.value=d.boxPrice;}
+      dsBulkDrafts.set(r.id,d);dsBulkUpdateRow(row);dsBulkSummary();});fields[key].addEventListener('keydown',event=>{if(event.key!=='Enter'||event.isComposing)return;event.preventDefault();if(key==='boxes'){fields.loose.focus();return;}if(key==='loose'){try{dsInlineCheck();if(!dsBulkItem(dsBulkDrafts.get(r.id)))throw Error('箱数・ばら数を入力してください');dsInlineAdd();}catch(e){disasterStatus(e.message,true);}return;}fields.boxes.focus();});}
     body.appendChild(row);dsInlinePaint(r,row);
   }
   dsBulkFingerprint=JSON.stringify(allProducts.filter(disasterEligible).map(p=>[p.id,disasterMasterState(p)]));dsBulkUpdateLabels();filterDsBulk();dsBulkSummary();
@@ -5381,7 +5431,7 @@ async function ensureProductBarcode(id, requested, changes, transfer) {
     if (releaseOwner) tx.update(releaseOwner.ref,{barcodeAliases:releaseOwner.aliases});
     tx.set(registry.doc(code), { productId: id });
     if (next !== null) tx.set(registry.doc("_sequence"), { next: next + 1 });
-    tx.update(ref, { ...(changes || {}), ...(changes?.currentStock !== undefined && Number(changes.currentStock) !== Number(product.currentStock||0) ? inventoryStockAudit() : {}), barcode: code, barcodeAliases: aliases, barcodeFormat: "EAN13" });
+    tx.update(ref, { ...(changes || {}), ...(changes?.currentStock !== undefined && Number(changes.currentStock) !== Number(product.currentStock||0) ? inventoryStockAudit(product.currentStock??0,changes.currentStock) : {}), barcode: code, barcodeAliases: aliases, barcodeFormat: "EAN13" });
     return { id, ...product, ...(changes || {}), barcode: code, barcodeAliases: aliases, _releasedOwner:releaseOwner?{id:releaseOwner.id,aliases:releaseOwner.aliases}:null };
   });
   const {_releasedOwner, ...updated} = result;
@@ -5611,3 +5661,7 @@ function initSlipUpgrade(){
 
 init();
 window.KOBUNSHA_APP_READY = true;
+
+
+
+
